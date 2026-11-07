@@ -1,0 +1,12 @@
+# Original application (input) and generated outputs
+game/
+build/
+dl/
+analysis/
+
+__pycache__/
+*.o
+.DS_Store
+
+# Local tooling
+.codesight/
