@@ -201,11 +201,25 @@ class Func:
                     op = i.operands[0]
                     if op.type == x86.X86_OP_IMM and img.in_text(op.imm):
                         self.ext_targets.add(op.imm)
+                    elif op.type == x86.X86_OP_IMM and op.imm in img.stubs:
+                        sym = img.symbol_at_slot(img.stubs[op.imm])
+                        if sym in SPECIAL and SPECIAL[sym] in THROWERS:
+                            # a throw never returns: whatever follows is data
+                            self.insns[nxt] = 'END'
+                            break
                 elif m in ('ret', 'retf', 'ud2', 'hlt'):
                     break
                 a = nxt
 
     def owns(self, tgt):
+        # decided once per target: img.starts keeps growing while functions
+        # are discovered, and emission must agree with what decoding assumed
+        m = self.__dict__.setdefault('_owns', {})
+        if tgt not in m:
+            m[tgt] = self.owns0(tgt)
+        return m[tgt]
+
+    def owns0(self, tgt):
         # a jump target inside this function's range (up to the next start)
         img = self.img
         if tgt == self.start:
@@ -552,6 +566,19 @@ class Emitter:
                 return ['{ uint64_t b = %s, r = (0 - b) & %s; %s %s }' % (a, MASK[s], self.flags('SUB', s, '0', 'b', 'r'), self.wr(i, o, 'r'))]
             return ['{ uint64_t a = %s, r = (a %s 1) & %s; fcf = COND_B; %s %s }' % (
                 a, '+' if m == 'inc' else '-', MASK[s], self.flags(m.upper(), s, 'a', '1', 'r'), self.wr(i, o, 'r'))]
+        if m in ('shrd', 'shld') and len(ops) == 3:
+            s = o.size * 8
+            cnt = self.rd(i, ops[2], 8)
+            a = self.rd(i, o, s)
+            b = self.rd(i, ops[1], s)
+            mk = '63' if s == 64 else '31'
+            if m == 'shrd':
+                r = '((a >> n) | (b << (%d - n)))' % s
+            else:
+                r = '((a << n) | (b >> (%d - n)))' % s
+            kind = 'SHR' if m == 'shrd' else 'SHL'
+            return ['{ unsigned n = (unsigned)(%s) & %s; uint64_t a = %s, b = %s; if (n && n < %d) { uint64_t r = %s & %s; %s %s } }'
+                    % (cnt, mk, a, b, s, r, MASK[s], self.flags(kind, s, 'a', 'n', 'r'), self.wr(i, o, 'r'))]
         if m in ('shl', 'shr', 'sar', 'sal', 'rol', 'ror'):
             s = o.size * 8
             cnt = '1' if len(ops) == 1 else self.rd(i, ops[1], 8)
@@ -810,6 +837,46 @@ class Emitter:
         if m == 'cvtsd2si':
             w = d.size * 8
             return [self.wr(i, d, 'xl_cvtt%d(nearbyint(BITS2D(%s)))' % (w, self.xsrc64(i, s)))]
+        if m in ('cvttpd2dq', 'cvtpd2dq'):
+            f = 'xl_cvtt32' if m == 'cvttpd2dq' else 'xl_cvtt32_n'
+            return ['{ XMM b = %s; %s.d[0] = (uint32_t)%s(b.f64[0]); %s.d[1] = (uint32_t)%s(b.f64[1]); %s.q[1] = 0; }' % (self.xsrc128(i, s), X, f, X, f, X)]
+        if m in ('cvttps2dq', 'cvtps2dq'):
+            f = 'xl_cvtt32' if m == 'cvttps2dq' else 'xl_cvtt32_n'
+            return ['{ XMM b = %s; for (int k = 0; k < 4; k++) %s.d[k] = (uint32_t)%s((double)b.f32[k]); }' % (self.xsrc128(i, s), X, f)]
+        if m == 'cvtdq2ps':
+            return ['{ XMM b = %s; for (int k = 0; k < 4; k++) %s.f32[k] = (float)(int32_t)b.d[k]; }' % (self.xsrc128(i, s), X)]
+        if m == 'cvtdq2pd':
+            src = '%s.q[0]' % self.xr(s) if self.is_xmm(s) else 'LD64(%s)' % self.addr(i, s)
+            return ['{ uint64_t v = %s; %s.f64[0] = (double)(int32_t)(uint32_t)v; %s.f64[1] = (double)(int32_t)(uint32_t)(v >> 32); }' % (src, X, X)]
+        if m in ('pmovzxwd', 'pmovsxwd', 'pmovzxwq', 'pmovsxwq') and m != 'pmovzxwq':
+            n = 4 if m.endswith('wd') else 2
+            ty = 'int' if 'sx' in m else 'uint'
+            dst = 'd' if m.endswith('wd') else 'q'
+            src = '%s.q[0]' % self.xr(s) if self.is_xmm(s) else 'LD64(%s)' % self.addr(i, s)
+            sty = 'int16_t' if 'sx' in m else 'uint16_t'
+            cast = '(uint32_t)(int32_t)' if (dst == 'd' and 'sx' in m) else ('(uint64_t)(int64_t)' if 'sx' in m else '')
+            return ['{ uint64_t v = %s; for (int k = 0; k < %d; k++) %s.%s[k] = %s(%s)(v >> (16 * k)); }' % (src, n, X, dst, cast, sty)]
+        if m == 'pshuflw':
+            imm = ops[2].imm
+            return ['{ XMM b = %s; %s.w[0] = b.w[%d]; %s.w[1] = b.w[%d]; %s.w[2] = b.w[%d]; %s.w[3] = b.w[%d]; %s.q[1] = b.q[1]; }'
+                    % (self.xsrc128(i, s), X, imm & 3, X, (imm >> 2) & 3, X, (imm >> 4) & 3, X, (imm >> 6) & 3, X)]
+        if m == 'pcmpeqw':
+            return ['{ XMM b = %s; for (int k = 0; k < 8; k++) %s.w[k] = (%s.w[k] == b.w[k]) ? 0xffff : 0; }' % (self.xsrc128(i, s), X, X)]
+        if m == 'movmskpd':
+            return [self.wr(i, d, '(uint32_t)((%s.q[0] >> 63) | ((%s.q[1] >> 63) << 1))' % (self.xr(s), self.xr(s)), 32)]
+        if m == 'pshufb':
+            return ['{ XMM a = %s, b = %s; for (int k = 0; k < 16; k++) %s.b[k] = (b.b[k] & 0x80) ? 0 : a.b[b.b[k] & 15]; }' % (X, self.xsrc128(i, s), X)]
+        if m == 'psrld' and ops[1].type == x86.X86_OP_IMM:
+            n = ops[1].imm
+            if n > 31:
+                return ['%s.q[0] = 0; %s.q[1] = 0;' % (X, X)]
+            return ['for (int k = 0; k < 4; k++) %s.d[k] >>= %d;' % (X, n)]
+        if m == 'pminuw':
+            return ['{ XMM b = %s; for (int k = 0; k < 8; k++) if (b.w[k] < %s.w[k]) %s.w[k] = b.w[k]; }' % (self.xsrc128(i, s), X, X)]
+        if m == 'pextrb':
+            return [self.wr(i, d, '%s.b[%d]' % (self.xr(s), ops[2].imm & 15), d.size * 8)]
+        if m == 'packssdw':
+            return ['{ XMM a = %s, b = %s; for (int k = 0; k < 8; k++) { int32_t v = (int32_t)(k < 4 ? a.d[k] : b.d[k - 4]); %s.w[k] = (uint16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); } }' % (X, self.xsrc128(i, s), X)]
         if m == 'cvtps2pd':
             return ['{ uint64_t v = %s; float a = BITS2F((uint32_t)v), b = BITS2F((uint32_t)(v >> 32)); %s.f64[0] = a; %s.f64[1] = b; }' % (self.xsrc64(i, s), X, X)]
         if m == 'cvtpd2ps':

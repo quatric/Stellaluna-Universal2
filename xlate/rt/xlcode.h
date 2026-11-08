@@ -143,6 +143,11 @@ static inline uint64_t xl_cvtt32(double v)
 	return (uint32_t)(int32_t)v;
 }
 
+static inline uint64_t xl_cvtt32_n(double v)
+{
+	return xl_cvtt32(nearbyint(v));
+}
+
 static inline uint64_t xl_cvtt64(double v)
 {
 	if (v != v || v >= 9223372036854775808.0 || v < -9223372036854775808.0)
