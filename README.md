@@ -27,3 +27,11 @@ Needs Xcode command line tools, libffi, and a Python with `capstone` and
     sh xlate/build.sh img    # translated executable
     sh xlate/mkapp.sh        # build/xapp/Stellaluna.app
     sh xlate/run.sh 20       # trial run with its log
+
+
+---
+
+## Contact
+
+- Email: quatricsoftware@gmail.com
+- Discord: https://discord.gg/GDsUqK498S
