@@ -6,5 +6,5 @@
 #endif
 int main(int argc, char **argv, char **envp)
 {
-	return xl_run_main(XL_MAIN_IMAGE, argc, argv, envp);
+    return xl_run_main(XL_MAIN_IMAGE, argc, argv, envp);
 }
