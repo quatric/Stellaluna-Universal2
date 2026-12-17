@@ -4,22 +4,23 @@
 #include <stdint.h>
 #include <stddef.h>
 
-typedef union {
-	uint64_t q[2];
-	uint32_t d[4];
-	uint16_t w[8];
-	uint8_t b[16];
-	double f64[2];
-	float f32[4];
+typedef union
+{
+    uint64_t q[2];
+    uint32_t d[4];
+    uint16_t w[8];
+    uint8_t b[16];
+    double f64[2];
+    float f32[4];
 } XMM;
 
 enum { RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI, R8, R9, R10, R11, R12, R13, R14, R15 };
 
 typedef struct XLCPU {
-	uint64_t r[16];
-	XMM x[16];
-	uint8_t *stack_lo, *stack_hi;
-	void *exc;           // exception object being caught
+    uint64_t r[16];
+    XMM x[16];
+    uint8_t *stack_lo, *stack_hi;
+    void *exc; // exception object being caught
 } XLCPU;
 
 typedef void (*XLFn)(XLCPU *);
@@ -27,55 +28,73 @@ enum { XL_FN_PLAIN, XL_FN_BLOCK };
 
 struct XLImage;
 typedef struct XLFunc {
-	XLFn fn;
-	uint64_t addr;       // original address
-	const char *name;
-	int kind;
-	void *closure;       // native entry with the generic signature
-	struct XLImage *img;
+    XLFn fn;
+    uint64_t addr; // original address
+    const char *name;
+    int kind;
+    void *closure; // native entry with the generic signature
+    struct XLImage *img;
 } XLFunc;
 
 typedef struct XLSig {
-	const char *name;
-	int nargs, variadic;
-	const char *ret;
-	const char *args[24];
+    const char *name;
+    int nargs, variadic;
+    const char *ret;
+    const char *args[24];
 } XLSig;
 
 typedef struct XLImport {
-	const char *name;
-	const XLSig *sig;
-	void *cif;           // prepared call description (fixed arguments)
-	int resolved;
-	XLFn ov;             // a runtime replacement (calls whose ABI differs)
+    const char *name;
+    const XLSig *sig;
+    void *cif; // prepared call description (fixed arguments)
+    int resolved;
+    XLFn ov; // a runtime replacement (calls whose ABI differs)
 } XLImport;
 XLFn xl_cxx_override(const char *name);
 
-typedef struct XLBind { uint64_t addr; const char *sym; int64_t addend; } XLBind;
-typedef struct XLExport { const char *name; uint64_t addr; } XLExport;
-typedef struct XLRange { uint64_t addr, size; } XLRange;
+typedef struct XLBind {
+    uint64_t addr;
+    const char *sym;
+    int64_t addend;
+} XLBind;
+typedef struct XLExport {
+    const char *name;
+    uint64_t addr;
+} XLExport;
+typedef struct XLRange {
+    uint64_t addr, size;
+} XLRange;
 
 typedef struct XLImage {
-	const char *name;
-	uint64_t lo, size;
-	const unsigned char *blob;
-	const uint64_t *rebases; size_t nrebases;
-	const XLBind *binds; size_t nbinds;
-	const XLExport *exports; size_t nexports;
-	XLFunc *funcs; size_t nfuncs;
-	XLImport *imports; size_t nimports;
-	uint64_t *slide;
-	uint64_t entry;
-	XLRange text, classlist, catlist, protolist, selrefs, protorefs, nlclslist, nlcatlist,
-		modinit, objcconst, stubs, excepttab, classrefs;
-	// filled in at load
-	uint8_t *mem;
-	struct XLImage *next;
+    const char *name;
+    uint64_t lo, size;
+    const unsigned char *blob;
+    const uint64_t *rebases;
+    size_t nrebases;
+    const XLBind *binds;
+    size_t nbinds;
+    const XLExport *exports;
+    size_t nexports;
+    XLFunc *funcs;
+    size_t nfuncs;
+    XLImport *imports;
+    size_t nimports;
+    uint64_t *slide;
+    uint64_t entry;
+    XLRange text, classlist, catlist, protolist, selrefs, protorefs, nlclslist, nlcatlist, modinit, objcconst, stubs,
+        excepttab, classrefs;
+    // filled in at load
+    uint8_t *mem;
+    struct XLImage *next;
 } XLImage;
 
 typedef struct XLEH {
-	int n, cleanup;
-	struct { int64_t filter; uint64_t slot; int indirect; } cl[8];
+    int n, cleanup;
+    struct {
+        int64_t filter;
+        uint64_t slot;
+        int indirect;
+    } cl[8];
 } XLEH;
 int xl_try_fn(XLCPU *c, XLFn fn, const XLEH *eh, uint64_t slide);
 int xl_try_call(XLCPU *c, uint64_t target, const XLEH *eh, uint64_t slide);
